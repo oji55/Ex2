@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Order Dashboard</title>
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --card: #ffffff;
+      --ink: #1b2436;
+      --muted: #6b7690;
+      --line: #e4e8f1;
+      --accent: #4f46e5;
+      --live: #16a34a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 24px 56px;
+      background: var(--bg);
+      color: var(--ink);
+      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 28px;
+    }
+    h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.4px; }
+    .subtitle { color: var(--muted); margin: 0; font-size: 14px; }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .dot {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: var(--live);
+      box-shadow: 0 0 0 4px rgba(22, 163, 74, .15);
+    }
+    .dot.error { background: #dc2626; box-shadow: 0 0 0 4px rgba(220, 38, 38, .15); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      box-shadow: 0 4px 18px rgba(24, 39, 75, .05);
+      margin-bottom: 26px;
+      overflow: hidden;
+    }
+    .card-head {
+      padding: 18px 22px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+    }
+    .card-head h2 { margin: 0; font-size: 17px; }
+    .count { font-size: 13px; color: var(--muted); }
+    .scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 14px; }
+    th, td { padding: 12px 22px; text-align: left; white-space: nowrap; }
+    th {
+      background: #fafbfe;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      border-bottom: 1px solid var(--line);
+    }
+    tbody tr + tr td { border-top: 1px solid var(--line); }
+    tbody tr:hover { background: #fafbff; }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .cny { font-weight: 600; color: var(--accent); }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: #eef0f8;
+      color: #49506b;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .flash { animation: flash .9s ease-out; }
+    @keyframes flash {
+      0% { background: #eef2ff; }
+      100% { background: transparent; }
+    }
+    .empty { padding: 28px 22px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Order Dashboard</h1>
+        <p class="subtitle">Merged orders and regional averages from the SQLite database</p>
+      </div>
+      <div class="status"><span class="dot" id="dot"></span><span id="status">Connecting…</span></div>
+    </header>
+
+    <section class="card" id="merged-card">
+      <div class="card-head"><h2>Merged Orders</h2><span class="count" id="merged-count"></span></div>
+      <div class="scroll" id="merged-body"></div>
+    </section>
+
+    <section class="card" id="summary-card">
+      <div class="card-head"><h2>Average Amount by Region</h2><span class="count" id="summary-count"></span></div>
+      <div class="scroll" id="summary-body"></div>
+    </section>
+  </div>
+
+  <script>
+    const POLL_MS = 2000;
+    let currentVersion = null;
+
+    const $ = (id) => document.getElementById(id);
+    const cell = (text, cls) => {
+      const td = document.createElement('td');
+      td.textContent = text;
+      if (cls) td.className = cls;
+      return td;
+    };
+    const row = (values) => {
+      const tr = document.createElement('tr');
+      values.forEach(v => tr.appendChild(v));
+      return tr;
+    };
+    const num = (value, digits) => Number(value).toLocaleString('en-US', {
+      minimumFractionDigits: digits, maximumFractionDigits: digits
+    });
+    const tableWith = (headers, rows) => {
+      const table = document.createElement('table');
+      const thead = document.createElement('thead');
+      const htr = document.createElement('tr');
+      headers.forEach(h => {
+        const th = document.createElement('th');
+        th.textContent = h;
+        htr.appendChild(th);
+      });
+      thead.appendChild(htr);
+      const tbody = document.createElement('tbody');
+      rows.forEach(r => tbody.appendChild(r));
+      table.append(thead, tbody);
+      return table;
+    };
+    const renderInto = (id, node) => {
+      const host = $(id);
+      host.replaceChildren(node);
+    };
+
+    function renderMerged(rows) {
+      const body = rows.map(o => row([
+        cell(o.order_id), cell(o.customer_id), cell(o.customer_name), cell(o.region),
+        cell(o.currency, 'pill'), cell(num(o.amount, 2), 'num'),
+        cell(num(o.amount_cny, 2), 'num cny')
+      ]));
+      renderInto('merged-body', tableWith(
+        ['Order', 'Customer ID', 'Name', 'Region', 'Currency', 'Amount', 'Amount (CNY)'], body
+      ));
+      $('merged-count').textContent = `${rows.length} order${rows.length === 1 ? '' : 's'}`;
+    }
+
+    function renderSummary(rows) {
+      const body = rows.map(r => row([
+        cell(r.region), cell(num(r.avg_amount_cny, 2), 'num cny')
+      ]));
+      renderInto('summary-body', tableWith(['Region', 'Average (CNY)'], body));
+      $('summary-count').textContent = `${rows.length} region${rows.length === 1 ? '' : 's'}`;
+    }
+
+    function flash(id) {
+      const card = $(id);
+      card.classList.remove('flash');
+      void card.offsetWidth;
+      card.classList.add('flash');
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch('/api/data', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        if (data.version !== currentVersion) {
+          const changed = currentVersion !== null;
+          currentVersion = data.version;
+          renderMerged(data.merged);
+          renderSummary(data.summary);
+          if (changed) {
+            flash('merged-card');
+            flash('summary-card');
+          }
+        }
+        $('dot').classList.remove('error');
+        $('status').textContent = `Live · updated ${new Date().toLocaleTimeString()}`;
+      } catch (err) {
+        $('dot').classList.add('error');
+        $('status').textContent = `Connection issue — retrying (${err.message})`;
+      }
+    }
+
+    refresh();
+    setInterval(refresh, POLL_MS);
+  </script>
+</body>
+</html>

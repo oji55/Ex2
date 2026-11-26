@@ -1,0 +1,8 @@
+# Web frontend
+Flask>=3.0,<4.0
+
+# Data processing (requested by the task; clean_and_merge.py currently uses
+# the standard-library csv module, so pandas is not strictly required)
+pandas>=2.1,<3.0
+
+# sqlite3 is part of the Python standard library - no pip install needed.
